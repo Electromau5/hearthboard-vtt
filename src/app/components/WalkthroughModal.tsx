@@ -36,6 +36,7 @@ import { BAND, createTuner, stationAt, STEP as DIAL_STEP, type Tuner } from './r
 import { createHeldViewmodel, prepareHeldModel, SCOPE_IN } from './held-viewmodel';
 import { heldModelFor, type HeldModel } from '@/lib/held-items';
 import { createSkyDome } from './sky-dome';
+import { createVrRig } from './vr-stereo';
 import { createFlock } from './birds';
 import { createGunSounds, type GunSounds } from './gun-sounds';
 import { isRain, isTimeOfDay, RAIN_LABELS, RAIN_SPECS, RAINS, skyFor, TIME_LABELS, TIMES, withRain, type Rain, type TimeOfDay } from '@/lib/weather';
@@ -277,6 +278,12 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
   // The scene's side of it, and its hooks into the view and the room (set by the scene effect).
   const dressRef = useRef<Dressing | null>(null);
   const lookRef = useRef<((dx: number, dy: number) => void) | null>(null);
+  // Cardboard VR (?vr=1): the scene effect's rig, and whether it is showing.
+  const vrRef = useRef<{ enter: () => Promise<string | null>; exit: () => void } | null>(null);
+  const [vrAsked, setVrAsked] = useState(false);
+  const [vrOn, setVrOn] = useState(false);
+  const [vrErr, setVrErr] = useState('');
+  useEffect(() => { setVrAsked(new URLSearchParams(window.location.search).get('vr') === '1'); }, []);
   // Shared state the room can say changed (dressing, doors, lights, weather): each one's
   // re-read, set by its effect; the call that tells the room we changed one, and whether
   // the room is connected — both set by the scene effect.
@@ -2244,6 +2251,24 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
       yaw -= dx * LOOK * 1.6;
       pitch = Math.max(-1.35, Math.min(1.35, pitch - dy * LOOK * 1.6));
     };
+    // Cardboard VR: gyro turns the head, a held touch walks, a tap examines, two fingers back out.
+    const vr = createVrRig(renderer, el);
+    vrRef.current = {
+      enter: async () => {
+        const err = await vr.enter(yaw);
+        if (!err) setVrOn(true);
+        return err;
+      },
+      exit: () => { vr.exit(); setVrOn(false); },
+    };
+    const unbindVr = vr.bindTouch(canvas, {
+      walk: on => { if (on) keys.add('KeyW'); else keys.delete('KeyW'); },
+      tap: () => {
+        if (readingRef.current || browsingRef.current || typingRef.current || invOpenRef.current || inspectingRef.current) return;
+        if (focusRef.current) openTarget(focusRef.current);
+      },
+      exit: () => { keys.delete('KeyW'); vr.exit(); setVrOn(false); },
+    });
     // A gun with arms in hand: left button fires, right aims, and a click examines nothing.
     const armed = () => { const gun = gunOf(level, carriedRef.current, heldItemRef.current, lampOutRef.current); return !!(gun?.arms || gun?.revolver || gun?.shotgun); };
     const onCanvasClick = () => {
@@ -3001,6 +3026,13 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
         setAsleep('waking');
       }
 
+      // In VR the head sets where you look (the pad's right stick nudges the zero).
+      const pad = vr.pad();
+      if (pad.turn) vr.turn(pad.turn * dt);
+      const headPose = vr.pose();
+      if (headPose) { yaw = headPose.yaw; pitch = headPose.pitch; }
+      if (pad.press && focusRef.current && !readingRef.current && !browsingRef.current && !typingRef.current && !invOpenRef.current && !inspectingRef.current) openTarget(focusRef.current);
+
       if (model && !sleep && !readingRef.current && !browsingRef.current && !typingRef.current && !invOpenRef.current && !inspectingRef.current) {
         // Arrow keys turn, so the level is walkable without pointer lock too.
         if (keys.has('ArrowLeft')) yaw += 1.8 * dt;
@@ -3011,6 +3043,7 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
         if (keys.has('KeyS') || keys.has('ArrowDown')) f -= 1;
         if (keys.has('KeyD')) s += 1;
         if (keys.has('KeyA')) s -= 1;
+        f += pad.f; s += pad.s;
         // At gunpoint: stand still while he speaks.
         if (heldByAmbush()) { f = 0; s = 0; jumpAsked = false; }
         // On a ladder: W climbs, S climbs down, and no falling. Only at its
@@ -3064,7 +3097,7 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
       }
 
       camera.position.set(feet.x, feet.y + eye + Math.sin(t * 1.3) * 0.004, feet.z);
-      camera.rotation.set(pitch, yaw, 0);
+      camera.rotation.set(pitch, yaw, headPose?.roll ?? 0);
       // The ground shakes as the summoning comes up: hardest near it.
       if (summon?.quake && summonShake > 0.002) {
         const { strength, near, far } = summon.quake;
@@ -3530,8 +3563,11 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
       }
 
       dome?.mesh.position.copy(camera.position);
-      renderer.render(scene, camera);
-      if (woods?.visible || inHand.visible) {
+      if (vr.active) {
+        // Stereo: one view per eye. What is in hand (and the page's panels) are not drawn yet.
+        vr.render(scene, camera, !!focusRef.current);
+      } else renderer.render(scene, camera);
+      if (!vr.active && (woods?.visible || inHand.visible)) {
         // What is in hand draws over everything, so it never dips into a wall.
         renderer.autoClear = false;
         renderer.clearDepth();
@@ -3558,6 +3594,10 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
     return () => {
       disposed = true;
       cancelAnimationFrame(animId);
+      unbindVr();
+      vr.dispose();
+      vrRef.current = null;
+      setVrOn(false);
       presence.leave();
       for (const a of avatars.values()) a.avatar?.dispose();
       avatars.clear();
@@ -3881,6 +3921,17 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
               />
             )}
           </div>
+
+          {/* Cardboard VR (add ?vr=1): landscape, phone in the holder. */}
+          {vrAsked && !godot && loaded && !vrOn && (
+            <div style={{ position: 'absolute', right: 12, bottom: 12, display: 'flex', gap: 8, alignItems: 'center' }}>
+              {vrErr && <span style={{ color: '#e9a0a0', fontSize: 12, maxWidth: 260 }}>{vrErr}</span>}
+              <button
+                onClick={async () => { setVrErr(''); const err = await vrRef.current?.enter(); if (err) setVrErr(err); }}
+                style={{ padding: '8px 14px', background: 'rgba(0,0,0,0.7)', color: '#e8d9a8', border: '1px solid #8a7a45', borderRadius: 6, cursor: 'pointer', fontSize: 13 }}
+              >Enter VR</button>
+            </div>
+          )}
 
           {/* Down a telescopic sight: the round field of the lens, its crosshair, and the dark of the tube round it. */}
           {loaded && gunView?.arms?.scope && (
