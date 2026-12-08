@@ -3924,7 +3924,7 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
 
           {/* Cardboard VR (add ?vr=1): landscape, phone in the holder. */}
           {vrAsked && !godot && loaded && !vrOn && (
-            <div style={{ position: 'absolute', right: 12, bottom: 12, display: 'flex', gap: 8, alignItems: 'center' }}>
+            <div style={{ position: 'fixed', left: '50%', bottom: 16, transform: 'translateX(-50%)', zIndex: 99999, display: 'flex', gap: 8, alignItems: 'center' }}>
               {vrErr && <span style={{ color: '#e9a0a0', fontSize: 12, maxWidth: 260 }}>{vrErr}</span>}
               <button
                 onClick={async () => { setVrErr(''); const err = await vrRef.current?.enter(); if (err) setVrErr(err); }}
