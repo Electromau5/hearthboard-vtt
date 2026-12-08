@@ -40,7 +40,11 @@ const FRAG = /* glsl */ `
     s.x /= aspect;
     vec2 uv = s * 0.5 + 0.5;
     vec4 c = vec4(0.0, 0.0, 0.0, 1.0);
-    if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) c = texture2D(left ? tL : tR, uv);
+    // (Samplers cannot go through ?: in GLSL ES, so pick the eye with a branch.)
+    if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {
+      if (left) c = texture2D(tL, uv);
+      else c = texture2D(tR, uv);
+    }
     gl_FragColor = c;
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -118,8 +122,12 @@ export function createVrRig(renderer: THREE.WebGLRenderer, mount: HTMLElement): 
   const scl = new THREE.Vector3();
   const shift = new THREE.Vector3();
 
-  const makeTarget = (w: number, h: number) =>
-    new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 2 });
+  // Half float keeps the lights' range for the tone mapping, but only where the phone can render to it;
+  // otherwise an incomplete target draws nothing at all.
+  const makeTarget = (w: number, h: number) => {
+    const half = renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
+    return new THREE.WebGLRenderTarget(w, h, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, samples: half ? 0 : 2 });
+  };
 
   const rig: VrRig = {
     get active() { return active; },
