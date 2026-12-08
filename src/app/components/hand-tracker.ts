@@ -36,6 +36,8 @@ export interface HandState {
 
 export interface HandRig {
   readonly active: boolean;
+  /** The index fingertip, in the camera's own space (metres in front of the eye). */
+  readonly tip: THREE.Vector3;
   /** Ask for the camera and load the model. Resolves to an error message, or null. */
   start: () => Promise<string | null>;
   stop: () => void;
@@ -81,6 +83,7 @@ export function createHandRig(camera: THREE.Camera): HandRig {
 
   const rig: HandRig = {
     get active() { return active; },
+    get tip() { return pts[8]; },
 
     async start() {
       if (active) return null;

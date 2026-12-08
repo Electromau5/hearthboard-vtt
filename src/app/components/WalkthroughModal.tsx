@@ -1372,7 +1372,7 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
     const bedPieces = new Map<string, THREE.Object3D>();
     const hazards: { hazard: GazeHazard; box: THREE.Box3; center: THREE.Vector3; radius: number }[] = [];
     const fires: THREE.PointLight[] = [];
-    const radios = new Map<string, { set: RadioSet; glow: THREE.PointLight; center: THREE.Vector3; tuner: Tuner | null; kc: number }>();
+    const radios = new Map<string, { set: RadioSet; glow: THREE.PointLight; center: THREE.Vector3; box: THREE.Box3; near: boolean; tuner: Tuner | null; kc: number }>();
     let listener: THREE.AudioListener | null = null;
     // Sound starts on the first click or key in the level (browsers require a
     // gesture); after that, radios and birds share the one listener.
@@ -1865,7 +1865,7 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
           const glow = new THREE.PointLight(0xffb060, 0, 1.4, 2);
           glow.position.set(center.x, tg.box.max.y, center.z);
           scene.add(glow);
-          radios.set(tg.id, { set, glow, center, tuner: null, kc: set.dial?.at ?? 0 });
+          radios.set(tg.id, { set, glow, center, box: tg.box, near: false, tuner: null, kc: set.dial?.at ?? 0 });
         }
 
         // Pins in the wall map, one per location, each examinable on its own.
@@ -2288,6 +2288,12 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
     // Hands: the rear camera sees yours and a ghost hand follows. A pinch examines, a fist walks.
     const hands = createHandRig(camera);
     let handWalk = false;
+    // A hand on a radio: a pinch there throws its switch, and pinching on and sliding sideways tunes it.
+    const tipWorld = new THREE.Vector3();
+    const reachBox = new THREE.Box3();
+    let radioGrab: { id: string; x: number } | null = null;
+    const RADIO_REACH = 0.12;  // metres round the set's box that count as touching it
+    const TUNE_PER_STEP = 0.05; // metres of sideways hand travel per dial step
     handsRef.current = {
       start: async () => {
         const err = await hands.start();
@@ -2296,6 +2302,8 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
       },
       stop: () => {
         hands.stop();
+        radioGrab = null;
+        for (const r of radios.values()) r.near = false;
         if (handWalk) { handWalk = false; keys.delete('KeyW'); }
         setHandsOn(false);
       },
@@ -3112,11 +3120,6 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
       if (pad.turn) vr.turn(pad.turn * dt);
       const headPose = vr.pose();
       if (headPose) { yaw = headPose.yaw; pitch = headPose.pitch; }
-      if (hands.active) {
-        const hs = hands.update(performance.now());
-        if (hs.pinchStarted && focusRef.current && !readingRef.current && !browsingRef.current && !typingRef.current && !invOpenRef.current && !inspectingRef.current) openTarget(focusRef.current);
-        if (hs.fist !== handWalk) { handWalk = hs.fist; if (handWalk) keys.add('KeyW'); else keys.delete('KeyW'); }
-      }
       if (pad.press && focusRef.current && !readingRef.current && !browsingRef.current && !typingRef.current && !invOpenRef.current && !inspectingRef.current) openTarget(focusRef.current);
 
       if (model && !sleep && !readingRef.current && !browsingRef.current && !typingRef.current && !invOpenRef.current && !inspectingRef.current) {
@@ -3184,6 +3187,31 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
 
       camera.position.set(feet.x, feet.y + eye + Math.sin(t * 1.3) * 0.004, feet.z);
       camera.rotation.set(pitch, yaw, headPose?.roll ?? 0);
+      if (hands.active) {
+        const hs = hands.update(performance.now());
+        // Where the fingertip is in the room, now that the head is placed.
+        camera.updateMatrixWorld();
+        tipWorld.copy(hands.tip);
+        camera.localToWorld(tipWorld);
+        let touching: string | null = null;
+        for (const [id, r] of radios) {
+          r.near = hs.seen && reachBox.copy(r.box).expandByScalar(RADIO_REACH).containsPoint(tipWorld);
+          if (r.near && !touching) touching = id;
+        }
+        if (hs.pinchStarted && !readingRef.current && !browsingRef.current && !typingRef.current && !invOpenRef.current && !inspectingRef.current) {
+          if (touching) { toggleRadioRef.current?.(touching); radioGrab = { id: touching, x: hands.tip.x }; }
+          else if (focusRef.current) openTarget(focusRef.current);
+        }
+        if (!hs.pinched) radioGrab = null;
+        else if (radioGrab) {
+          const r = radios.get(radioGrab.id);
+          if (r?.set.dial && r.tuner?.on) {
+            const steps = Math.trunc((hands.tip.x - radioGrab.x) / TUNE_PER_STEP);
+            if (steps) { tuneRadioRef.current?.(radioGrab.id, steps); radioGrab.x += steps * TUNE_PER_STEP; }
+          }
+        }
+        if (hs.fist !== handWalk) { handWalk = hs.fist; if (handWalk) keys.add('KeyW'); else keys.delete('KeyW'); }
+      }
       // The ground shakes as the summoning comes up: hardest near it.
       if (summon?.quake && summonShake > 0.002) {
         const { strength, near, far } = summon.quake;
@@ -3547,7 +3575,11 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
         }
       }
 
-      for (const r of radios.values()) if (r.tuner?.on) r.glow.intensity = 0.55 + Math.random() * 0.1;
+      // A hand within reach of a set that is off lights its dial dimly, so you can see it can be touched.
+      for (const r of radios.values()) {
+        if (r.tuner?.on) r.glow.intensity = 0.55 + Math.random() * 0.1;
+        else r.glow.intensity = r.near ? 0.3 : 0;
+      }
       // Old wiring: now and then a bulb browns out for a moment.
       if (powerRef.current !== shownPower) {
         shownPower = powerRef.current;
