@@ -1372,7 +1372,7 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
     const bedPieces = new Map<string, THREE.Object3D>();
     const hazards: { hazard: GazeHazard; box: THREE.Box3; center: THREE.Vector3; radius: number }[] = [];
     const fires: THREE.PointLight[] = [];
-    const radios = new Map<string, { set: RadioSet; glow: THREE.PointLight; center: THREE.Vector3; box: THREE.Box3; near: boolean; tuner: Tuner | null; kc: number }>();
+    const radios = new Map<string, { set: RadioSet; glow: THREE.PointLight; center: THREE.Vector3; box: THREE.Box3; near: boolean; wasNear: boolean; marker: THREE.Mesh; tuner: Tuner | null; kc: number }>();
     let listener: THREE.AudioListener | null = null;
     // Sound starts on the first click or key in the level (browsers require a
     // gesture); after that, radios and birds share the one listener.
@@ -1865,7 +1865,16 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
           const glow = new THREE.PointLight(0xffb060, 0, 1.4, 2);
           glow.position.set(center.x, tg.box.max.y, center.z);
           scene.add(glow);
-          radios.set(tg.id, { set, glow, center, box: tg.box, near: false, tuner: null, kc: set.dial?.at ?? 0 });
+          // Where to put a finger: a small amber bead on the set while hand tracking is on.
+          const beadMat = new THREE.MeshBasicMaterial({ color: 0xffb060, transparent: true, opacity: 0.55, depthTest: false });
+          const beadGeo = new THREE.SphereGeometry(0.025, 12, 8);
+          const marker = new THREE.Mesh(beadGeo, beadMat);
+          marker.position.set(center.x, tg.box.max.y + 0.04, center.z);
+          marker.renderOrder = 998;
+          marker.visible = false;
+          scene.add(marker);
+          owned.push({ dispose: () => { beadGeo.dispose(); beadMat.dispose(); } });
+          radios.set(tg.id, { set, glow, center, box: tg.box, near: false, wasNear: false, marker, tuner: null, kc: set.dial?.at ?? 0 });
         }
 
         // Pins in the wall map, one per location, each examinable on its own.
@@ -2288,12 +2297,17 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
     // Hands: the rear camera sees yours and a ghost hand follows. A pinch examines, a fist walks.
     const hands = createHandRig(camera);
     let handWalk = false;
-    // A hand on a radio: a pinch there throws its switch, and pinching on and sliding sideways tunes it.
+    // A hand on a radio: a finger poked into it throws its switch; pinch the knob there and twist the wrist to tune.
     const tipWorld = new THREE.Vector3();
     const reachBox = new THREE.Box3();
-    let radioGrab: { id: string; x: number } | null = null;
-    const RADIO_REACH = 0.12;  // metres round the set's box that count as touching it
-    const TUNE_PER_STEP = 0.05; // metres of sideways hand travel per dial step
+    let radioGrab: { id: string; roll: number } | null = null;
+    let handSeenBefore = false;
+    const lastPoke = new Map<string, number>();
+    const TOUCH_IN = 0.25;                       // metres round the set's box that count as touching it
+    const TOUCH_OUT = 0.35;                      // and how far the finger must go to let go (no flicker at the edge)
+    const POKE_GAP_MS = 900;                     // a set cannot be thrown twice inside this
+    const TWIST_STEP = THREE.MathUtils.degToRad(15); // wrist turn per dial step
+    const MARKER_SHOWN = 1.8;                    // metres within which a set's bead shows
     handsRef.current = {
       start: async () => {
         const err = await hands.start();
@@ -2303,7 +2317,8 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
       stop: () => {
         hands.stop();
         radioGrab = null;
-        for (const r of radios.values()) r.near = false;
+        handSeenBefore = false;
+        for (const r of radios.values()) { r.near = false; r.wasNear = false; r.marker.visible = false; }
         if (handWalk) { handWalk = false; keys.delete('KeyW'); }
         setHandsOn(false);
       },
@@ -3193,21 +3208,36 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
         camera.updateMatrixWorld();
         tipWorld.copy(hands.tip);
         camera.localToWorld(tipWorld);
+        const busy = readingRef.current || browsingRef.current || typingRef.current || invOpenRef.current || inspectingRef.current;
+        const now = performance.now();
         let touching: string | null = null;
         for (const [id, r] of radios) {
-          r.near = hs.seen && reachBox.copy(r.box).expandByScalar(RADIO_REACH).containsPoint(tipWorld);
+          const reach = r.near ? TOUCH_OUT : TOUCH_IN;
+          r.wasNear = r.near;
+          r.near = hs.seen && reachBox.copy(r.box).expandByScalar(reach).containsPoint(tipWorld);
           if (r.near && !touching) touching = id;
+          // The bead says where to reach; it brightens when the finger is on it.
+          r.marker.visible = camera.position.distanceTo(r.center) < MARKER_SHOWN;
+          (r.marker.material as THREE.MeshBasicMaterial).opacity = r.near ? 0.95 : 0.55;
+          // A poke: the fingertip arrives (the hand was in view and clear of the set a moment ago), not a pinch.
+          if (r.near && !r.wasNear && handSeenBefore && !hs.pinched && !busy && now - (lastPoke.get(id) ?? -Infinity) > POKE_GAP_MS) {
+            lastPoke.set(id, now);
+            toggleRadioRef.current?.(id);
+          }
         }
-        if (hs.pinchStarted && !readingRef.current && !browsingRef.current && !typingRef.current && !invOpenRef.current && !inspectingRef.current) {
-          if (touching) { toggleRadioRef.current?.(touching); radioGrab = { id: touching, x: hands.tip.x }; }
+        handSeenBefore = hs.seen;
+        if (hs.pinchStarted && !busy) {
+          if (touching) radioGrab = { id: touching, roll: hs.roll };
           else if (focusRef.current) openTarget(focusRef.current);
         }
         if (!hs.pinched) radioGrab = null;
         else if (radioGrab) {
+          // The knob: pinched, then the wrist turned. Clockwise as you see it raises the dial.
           const r = radios.get(radioGrab.id);
           if (r?.set.dial && r.tuner?.on) {
-            const steps = Math.trunc((hands.tip.x - radioGrab.x) / TUNE_PER_STEP);
-            if (steps) { tuneRadioRef.current?.(radioGrab.id, steps); radioGrab.x += steps * TUNE_PER_STEP; }
+            const delta = THREE.MathUtils.euclideanModulo(hs.roll - radioGrab.roll + Math.PI, Math.PI * 2) - Math.PI;
+            const steps = Math.trunc(delta / TWIST_STEP);
+            if (steps) { tuneRadioRef.current?.(radioGrab.id, steps); radioGrab.roll += steps * TWIST_STEP; }
           }
         }
         if (hs.fist !== handWalk) { handWalk = hs.fist; if (handWalk) keys.add('KeyW'); else keys.delete('KeyW'); }
