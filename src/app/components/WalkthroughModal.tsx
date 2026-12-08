@@ -284,6 +284,18 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
   const [vrOn, setVrOn] = useState(false);
   const [vrErr, setVrErr] = useState('');
   useEffect(() => { setVrAsked(new URLSearchParams(window.location.search).get('vr') === '1'); }, []);
+  // A phone: no keyboard or pointer lock (touch drives the view), and a header that must wrap.
+  const [coarse, setCoarse] = useState(false);
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const c = window.matchMedia('(pointer: coarse)');
+    const n = window.matchMedia('(max-width: 700px)');
+    const sync = () => { setCoarse(c.matches); setNarrow(n.matches); };
+    sync();
+    c.addEventListener('change', sync);
+    n.addEventListener('change', sync);
+    return () => { c.removeEventListener('change', sync); n.removeEventListener('change', sync); };
+  }, []);
   // Shared state the room can say changed (dressing, doors, lights, weather): each one's
   // re-read, set by its effect; the call that tells the room we changed one, and whether
   // the room is connected — both set by the scene effect.
@@ -2269,6 +2281,56 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
       },
       exit: () => { keys.delete('KeyW'); vr.exit(); setVrOn(false); },
     });
+    // Touch (a phone has no pointer lock): a thumb on the left 40% walks like a stick, a thumb
+    // anywhere else drags the view round, and a short tap examines what the reticle is on.
+    const stick = { id: -1, x: 0, y: 0 };
+    const looker = { id: -1, x: 0, y: 0 };
+    const taps = new Map<number, { x: number; y: number; at: number }>();
+    const touchBusy = () => vr.active || readingRef.current || browsingRef.current || typingRef.current || invOpenRef.current || inspectingRef.current;
+    const stickKeys = (dx: number, dy: number) => {
+      const dead = 18;
+      for (const [code, on] of [['KeyW', dy < -dead], ['KeyS', dy > dead], ['KeyA', dx < -dead], ['KeyD', dx > dead]] as const) {
+        if (on) keys.add(code); else keys.delete(code);
+      }
+    };
+    const onTouchStart = (e: TouchEvent) => {
+      if (touchBusy()) return;
+      e.preventDefault();
+      if (needsEar) ensureListener();
+      const r = canvas.getBoundingClientRect();
+      for (const t of Array.from(e.changedTouches)) {
+        taps.set(t.identifier, { x: t.clientX, y: t.clientY, at: performance.now() });
+        if (stick.id < 0 && t.clientX - r.left < r.width * 0.4) { stick.id = t.identifier; stick.x = t.clientX; stick.y = t.clientY; }
+        else if (looker.id < 0) { looker.id = t.identifier; looker.x = t.clientX; looker.y = t.clientY; }
+      }
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (touchBusy()) return;
+      e.preventDefault();
+      for (const t of Array.from(e.changedTouches)) {
+        if (t.identifier === stick.id) stickKeys(t.clientX - stick.x, t.clientY - stick.y);
+        else if (t.identifier === looker.id) {
+          yaw -= (t.clientX - looker.x) * LOOK * 2;
+          pitch = Math.max(-1.35, Math.min(1.35, pitch - (t.clientY - looker.y) * LOOK * 2));
+          looker.x = t.clientX; looker.y = t.clientY;
+        }
+      }
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      for (const t of Array.from(e.changedTouches)) {
+        if (t.identifier === stick.id) { stick.id = -1; stickKeys(0, 0); }
+        if (t.identifier === looker.id) looker.id = -1;
+        const start = taps.get(t.identifier);
+        taps.delete(t.identifier);
+        if (start && !touchBusy() && performance.now() - start.at < 250 && Math.hypot(t.clientX - start.x, t.clientY - start.y) < 10
+          && focusRef.current && !armed()) openTarget(focusRef.current);
+      }
+    };
+    canvas.style.touchAction = 'none';
+    canvas.addEventListener('touchstart', onTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+    canvas.addEventListener('touchend', onTouchEnd);
+    canvas.addEventListener('touchcancel', onTouchEnd);
     // A gun with arms in hand: left button fires, right aims, and a click examines nothing.
     const armed = () => { const gun = gunOf(level, carriedRef.current, heldItemRef.current, lampOutRef.current); return !!(gun?.arms || gun?.revolver || gun?.shotgun); };
     const onCanvasClick = () => {
@@ -3595,6 +3657,11 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
       disposed = true;
       cancelAnimationFrame(animId);
       unbindVr();
+      canvas.removeEventListener('touchstart', onTouchStart);
+      canvas.removeEventListener('touchmove', onTouchMove);
+      canvas.removeEventListener('touchend', onTouchEnd);
+      canvas.removeEventListener('touchcancel', onTouchEnd);
+      stickKeys(0, 0);
       vr.dispose();
       vrRef.current = null;
       setVrOn(false);
@@ -3715,7 +3782,9 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
     ? loadError ? level.errorText : `${level.loadingText} ${Math.round(progress * 100)}%`
     : locked
       ? `WASD move · Shift run · Space jump · C crouch · Mouse look · ${fires ? 'E examine · click fire · right-click aim · R reload · V inspect' : `E / click examine${carriedPickup?.view.reload ? ' · R reload' : canCheck ? ' · R use a skill' : ''}`}${heldItem ? ' · U use item' : ''} · I inventory · F ${lampOut ? 'lamp switch' : 'torch'}${hasLamp ? " · Q Wood's lamp" : ''} · Tab markers · T skills & dice · Esc release`
-      : 'Click the view to look around · arrow keys also move and turn';
+      : coarse
+        ? 'Left thumb walks · drag anywhere else to look · tap to examine'
+        : 'Click the view to look around · arrow keys also move and turn';
 
   return (
     <div
@@ -3743,11 +3812,12 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
         {/* Header */}
         <div style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          flexWrap: narrow ? 'wrap' : 'nowrap', rowGap: 8,
           padding: '10px 16px 9px',
           borderBottom: '1px solid rgba(201,148,79,0.18)',
           background: 'rgba(201,148,79,0.04)',
         }}>
-          <div>
+          <div style={narrow ? { order: -1, flex: '1 1 0', minWidth: 0 } : undefined}>
             <span style={{
               fontFamily: 'var(--font-mono)', fontSize: 8, letterSpacing: '2.5px',
               color: 'var(--blood)', border: '1px solid var(--blood)',
@@ -3901,7 +3971,8 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
             aria-label={level.leaveLabel}
             style={{
               background: 'rgba(0,0,0,0.5)', border: '1px solid var(--line)',
-              borderRadius: '50%', width: 28, height: 28,
+              borderRadius: '50%', width: narrow ? 36 : 28, height: narrow ? 36 : 28, flexShrink: 0,
+              ...(narrow ? { order: -1 } : {}),
               color: 'var(--ink-text-2)', fontSize: 14, cursor: 'pointer',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
             }}
@@ -4179,7 +4250,7 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
             />
           )}
 
-          {webgl && loaded && !locked && !dressing && !dreaming && !reading && !browsing && !typing && !invOpen && !inspecting && (
+          {webgl && loaded && !locked && !coarse && !dressing && !dreaming && !reading && !browsing && !typing && !invOpen && !inspecting && (
             <div style={{
               position: 'absolute', left: '50%', bottom: 18, transform: 'translateX(-50%)',
               pointerEvents: 'none', fontFamily: 'var(--font-mono)', fontSize: 10, letterSpacing: '1.5px',
@@ -4191,7 +4262,7 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
             </div>
           )}
 
-          {webgl && loaded && !locked && level.credit && (
+          {webgl && loaded && !locked && !coarse && level.credit && (
             <div style={{
               position: 'absolute', right: 10, bottom: 8, pointerEvents: 'none',
               fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.5px', color: 'var(--ink-text-2)',
@@ -4423,13 +4494,13 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
 
         {/* Footer — controls */}
         <div style={{
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16,
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap',
           padding: '8px 16px', borderTop: '1px solid rgba(201,148,79,0.12)',
         }}>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--ink-text-2)', letterSpacing: '0.4px', minWidth: 0 }}>
+          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--ink-text-2)', letterSpacing: '0.4px', minWidth: 0, flex: '1 1 220px' }}>
             {hint}
           </span>
-          <span style={{ display: 'flex', gap: 14, fontFamily: 'var(--font-mono)', fontSize: 9, whiteSpace: 'nowrap' }}>
+          <span style={{ display: coarse ? 'none' : 'flex', gap: 14, fontFamily: 'var(--font-mono)', fontSize: 9, whiteSpace: 'nowrap' }}>
             <span style={{ color: invOpen ? 'var(--brass)' : 'var(--ink-text-2)' }}>Inventory [I]</span>
             <span style={{ color: markersOn ? 'var(--brass)' : 'var(--ink-text-2)' }}>Markers {markersOn ? 'on' : 'off'} [Tab]</span>
             {hasLamp && (
