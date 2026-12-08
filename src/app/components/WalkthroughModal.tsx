@@ -2296,14 +2296,12 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
     });
     // Hands: the rear camera sees yours and a ghost hand follows. A pinch examines, a fist walks.
     const hands = createHandRig(camera);
-    // A fist is a joystick: held left, right, high or low in the camera's view it strafes, walks or backs
-    // that way; held in the middle it stands still.
+    // A fist, anywhere in the view, walks forward; open the hand to stop.
     const handKeys = new Set<string>();
     const setHandKeys = (want: string[]) => {
       for (const k of Array.from(handKeys)) if (!want.includes(k)) { handKeys.delete(k); keys.delete(k); }
       for (const k of want) if (!handKeys.has(k)) { handKeys.add(k); keys.add(k); }
     };
-    const FIST_DEAD = 0.12; // of the view's width or height, round the middle
     // A hand on a radio: a finger poked into it throws its switch; pinch the knob there and twist the wrist to tune.
     const tipWorld = new THREE.Vector3();
     const reachBox = new THREE.Box3();
@@ -3247,11 +3245,7 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
             if (steps) { tuneRadioRef.current?.(radioGrab.id, steps); radioGrab.roll += steps * TWIST_STEP; }
           }
         }
-        const fx = hs.x - 0.5, fy = hs.y - 0.5;
-        setHandKeys(hs.seen && hs.fist ? [
-          ...(fy < -FIST_DEAD ? ['KeyW'] : fy > FIST_DEAD ? ['KeyS'] : []),
-          ...(fx < -FIST_DEAD ? ['KeyA'] : fx > FIST_DEAD ? ['KeyD'] : []),
-        ] : []);
+        setHandKeys(hs.seen && hs.fist ? ['KeyW'] : []);
       }
       // The ground shakes as the summoning comes up: hardest near it.
       if (summon?.quake && summonShake > 0.002) {
