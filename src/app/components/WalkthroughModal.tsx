@@ -37,6 +37,7 @@ import { createHeldViewmodel, prepareHeldModel, SCOPE_IN } from './held-viewmode
 import { heldModelFor, type HeldModel } from '@/lib/held-items';
 import { createSkyDome } from './sky-dome';
 import { createVrRig } from './vr-stereo';
+import { createHandRig } from './hand-tracker';
 import { createFlock } from './birds';
 import { createGunSounds, type GunSounds } from './gun-sounds';
 import { isRain, isTimeOfDay, RAIN_LABELS, RAIN_SPECS, RAINS, skyFor, TIME_LABELS, TIMES, withRain, type Rain, type TimeOfDay } from '@/lib/weather';
@@ -283,6 +284,9 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
   const [vrAsked, setVrAsked] = useState(false);
   const [vrOn, setVrOn] = useState(false);
   const [vrErr, setVrErr] = useState('');
+  // Hand tracking through the rear camera (?vr=1): the scene effect's rig.
+  const handsRef = useRef<{ start: () => Promise<string | null>; stop: () => void } | null>(null);
+  const [handsOn, setHandsOn] = useState(false);
   useEffect(() => { setVrAsked(new URLSearchParams(window.location.search).get('vr') === '1'); }, []);
   // A phone: no keyboard or pointer lock (touch drives the view), and a header that must wrap.
   const [coarse, setCoarse] = useState(false);
@@ -2281,6 +2285,21 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
       },
       exit: () => { keys.delete('KeyW'); vr.exit(); setVrOn(false); },
     });
+    // Hands: the rear camera sees yours and a ghost hand follows. A pinch examines, a fist walks.
+    const hands = createHandRig(camera);
+    let handWalk = false;
+    handsRef.current = {
+      start: async () => {
+        const err = await hands.start();
+        if (!err) setHandsOn(true);
+        return err;
+      },
+      stop: () => {
+        hands.stop();
+        if (handWalk) { handWalk = false; keys.delete('KeyW'); }
+        setHandsOn(false);
+      },
+    };
     // Touch (a phone has no pointer lock): a thumb on the left 40% walks like a stick, a thumb
     // anywhere else drags the view round, and a short tap examines what the reticle is on.
     const stick = { id: -1, x: 0, y: 0 };
@@ -3093,6 +3112,11 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
       if (pad.turn) vr.turn(pad.turn * dt);
       const headPose = vr.pose();
       if (headPose) { yaw = headPose.yaw; pitch = headPose.pitch; }
+      if (hands.active) {
+        const hs = hands.update(performance.now());
+        if (hs.pinchStarted && focusRef.current && !readingRef.current && !browsingRef.current && !typingRef.current && !invOpenRef.current && !inspectingRef.current) openTarget(focusRef.current);
+        if (hs.fist !== handWalk) { handWalk = hs.fist; if (handWalk) keys.add('KeyW'); else keys.delete('KeyW'); }
+      }
       if (pad.press && focusRef.current && !readingRef.current && !browsingRef.current && !typingRef.current && !invOpenRef.current && !inspectingRef.current) openTarget(focusRef.current);
 
       if (model && !sleep && !readingRef.current && !browsingRef.current && !typingRef.current && !invOpenRef.current && !inspectingRef.current) {
@@ -3657,6 +3681,9 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
       disposed = true;
       cancelAnimationFrame(animId);
       unbindVr();
+      hands.stop();
+      handsRef.current = null;
+      setHandsOn(false);
       canvas.removeEventListener('touchstart', onTouchStart);
       canvas.removeEventListener('touchmove', onTouchMove);
       canvas.removeEventListener('touchend', onTouchEnd);
@@ -4001,6 +4028,15 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
                 onClick={async () => { setVrErr(''); const err = await vrRef.current?.enter(); if (err) setVrErr(err); }}
                 style={{ padding: '8px 14px', background: 'rgba(0,0,0,0.7)', color: '#e8d9a8', border: '1px solid #8a7a45', borderRadius: 6, cursor: 'pointer', fontSize: 13 }}
               >Enter VR</button>
+              <button
+                onClick={async () => {
+                  setVrErr('');
+                  if (handsOn) { handsRef.current?.stop(); return; }
+                  const err = await handsRef.current?.start();
+                  if (err) setVrErr(err);
+                }}
+                style={{ padding: '8px 14px', background: handsOn ? 'rgba(201,148,79,0.25)' : 'rgba(0,0,0,0.7)', color: '#e8d9a8', border: '1px solid #8a7a45', borderRadius: 6, cursor: 'pointer', fontSize: 13 }}
+              >Hands {handsOn ? 'on' : 'off'}</button>
             </div>
           )}
 
