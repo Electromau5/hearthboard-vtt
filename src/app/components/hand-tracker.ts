@@ -34,6 +34,9 @@ export interface HandState {
   fist: boolean;
   /** The hand's turn about the camera's axis, in radians (clockwise as you see it is up). Wraps at ±π. */
   roll: number;
+  /** Where the middle of the hand is in the camera's view, 0..1 from the left and from the top. */
+  x: number;
+  y: number;
 }
 
 export interface HandRig {
@@ -76,7 +79,7 @@ export function createHandRig(camera: THREE.Camera): HandRig {
   let active = false;
   let lastAt = 0;
   let lastVideoTime = -1;
-  const state: HandState = { seen: false, pinched: false, pinchStarted: false, fist: false, roll: 0 };
+  const state: HandState = { seen: false, pinched: false, pinchStarted: false, fist: false, roll: 0, x: 0.5, y: 0.5 };
 
   const p = THREE.Vector3;
   const pts = Array.from({ length: 21 }, () => new p());
@@ -167,6 +170,8 @@ export function createHandRig(camera: THREE.Camera): HandRig {
       state.fist = state.fist ? tips < FIST_OFF : tips < FIST_ON;
       // Index knuckle to little-finger knuckle: it turns as the wrist twists.
       state.roll = Math.atan2(lm[17].y - lm[5].y, lm[17].x - lm[5].x);
+      state.x = lm[9].x;
+      state.y = lm[9].y;
       return state;
     },
   };
