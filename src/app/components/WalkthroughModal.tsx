@@ -2298,7 +2298,8 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
     const hands = createHandRig(camera);
     // A fist, anywhere in the view, walks forward; open the hand to stop.
     const handKeys = new Set<string>();
-    const FIST_DEAD = 0.15; // of the view's width or height, round the middle
+    const FIST_DEAD = 0.25; // of the view's width, either side of the middle
+    let fistAt = -1e9;
     const setHandKeys = (want: string[]) => {
       for (const k of Array.from(handKeys)) if (!want.includes(k)) { handKeys.delete(k); keys.delete(k); }
       for (const k of want) if (!handKeys.has(k)) { handKeys.add(k); keys.add(k); }
@@ -3246,12 +3247,12 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
             if (steps) { tuneRadioRef.current?.(radioGrab.id, steps); radioGrab.roll += steps * TWIST_STEP; }
           }
         }
-        // A fist walks the way it sits in the view: left or right strafes, high walks, low backs; in the middle, forward.
-        const fx = hs.x - 0.5, fy = hs.y - 0.5;
-        const fl = fx < -FIST_DEAD, fr = fx > FIST_DEAD, fu = fy < -FIST_DEAD, fd = fy > FIST_DEAD;
-        setHandKeys(hs.seen && hs.fist ? [
-          ...(fd ? ['KeyS'] : fu || !(fl || fr) ? ['KeyW'] : []),
-          ...(fl ? ['KeyA'] : fr ? ['KeyD'] : []),
+        // Always forward; left or right of centre adds a strafe. A hand lost for a blink keeps walking.
+        const fx = hs.x - 0.5;
+        if (hs.seen && hs.fist) fistAt = performance.now();
+        setHandKeys(performance.now() - fistAt < 300 ? [
+          'KeyW',
+          ...(fx < -FIST_DEAD ? ['KeyA'] : fx > FIST_DEAD ? ['KeyD'] : []),
         ] : []);
       }
       // The ground shakes as the summoning comes up: hardest near it.

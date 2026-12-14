@@ -12,8 +12,8 @@ const HFOV = THREE.MathUtils.degToRad(60); // a phone's rear camera, landscape
 const ASPECT = 3 / 4;                      // the 640x480 frame
 const PINCH_ON = 0.28;                     // thumb tip to index tip, in hand sizes
 const PINCH_OFF = 0.4;
-const FIST_ON = 1.05;                      // mean fingertip to wrist, in hand sizes (open is ~1.8)
-const FIST_OFF = 1.3;
+const FIST_ON = 1.2;                       // mean fingertip to wrist, in hand sizes (open is ~1.8)
+const FIST_OFF = 1.45;
 
 // Bones between the 21 landmarks: palm, then thumb and the four fingers.
 const BONES: [number, number][] = [
