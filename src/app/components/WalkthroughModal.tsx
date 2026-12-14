@@ -2298,7 +2298,6 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
     const hands = createHandRig(camera);
     // A fist, anywhere in the view, walks forward; open the hand to stop.
     const handKeys = new Set<string>();
-    const FIST_DEAD = 0.25; // of the view's width, either side of the middle
     let fistAt = -1e9;
     const setHandKeys = (want: string[]) => {
       for (const k of Array.from(handKeys)) if (!want.includes(k)) { handKeys.delete(k); keys.delete(k); }
@@ -3248,13 +3247,9 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
             if (steps) { tuneRadioRef.current?.(radioGrab.id, steps); radioGrab.roll += steps * TWIST_STEP; }
           }
         }
-        // Always forward; left or right of centre adds a strafe. A hand lost for a blink keeps walking.
-        const fx = hs.x - 0.5;
-        if (hs.seen && hs.fist) fistAt = performance.now();
-        setHandKeys(performance.now() - fistAt < 300 ? [
-          'KeyW',
-          ...(fx < -FIST_DEAD ? ['KeyA'] : fx > FIST_DEAD ? ['KeyD'] : []),
-        ] : []);
+        // A fist over the dot in the middle of the view walks the way the view faces; a blink of lost tracking keeps walking.
+        if (hs.seen && hs.fist && hs.onCenter) fistAt = performance.now();
+        setHandKeys(performance.now() - fistAt < 300 ? ['KeyW'] : []);
       }
       // The ground shakes as the summoning comes up: hardest near it.
       if (summon?.quake && summonShake > 0.002) {

@@ -14,6 +14,8 @@ const PINCH_ON = 0.28;                     // thumb tip to index tip, in hand si
 const PINCH_OFF = 0.4;
 const FIST_ON = 1.2;                       // mean fingertip to wrist, in hand sizes (open is ~1.8)
 const FIST_OFF = 1.45;
+const CENTER_R = 0.3;                      // how near the middle of the view counts as on the dot, in screen heights
+const ndc = new THREE.Vector3();
 
 // Bones between the 21 landmarks: palm, then thumb and the four fingers.
 const BONES: [number, number][] = [
@@ -37,6 +39,8 @@ export interface HandState {
   /** Where the middle of the hand is in the camera's view, 0..1 from the left and from the top. */
   x: number;
   y: number;
+  /** Some part of the hand is over the dot in the middle of the view. */
+  onCenter: boolean;
 }
 
 export interface HandRig {
@@ -79,7 +83,7 @@ export function createHandRig(camera: THREE.Camera): HandRig {
   let active = false;
   let lastAt = 0;
   let lastVideoTime = -1;
-  const state: HandState = { seen: false, pinched: false, pinchStarted: false, fist: false, roll: 0, x: 0.5, y: 0.5 };
+  const state: HandState = { seen: false, pinched: false, pinchStarted: false, fist: false, roll: 0, x: 0.5, y: 0.5, onCenter: false };
 
   const p = THREE.Vector3;
   const pts = Array.from({ length: 21 }, () => new p());
@@ -127,7 +131,7 @@ export function createHandRig(camera: THREE.Camera): HandRig {
       stream?.getTracks().forEach(t => t.stop());
       stream = null;
       video = null;
-      state.seen = state.pinched = state.fist = state.pinchStarted = false;
+      state.seen = state.pinched = state.fist = state.pinchStarted = state.onCenter = false;
     },
 
     update(nowMs) {
@@ -140,7 +144,7 @@ export function createHandRig(camera: THREE.Camera): HandRig {
       const lm = landmarker.detectForVideo(video, nowMs).landmarks[0];
       if (!lm) {
         group.visible = false;
-        state.seen = state.pinched = state.fist = false;
+        state.seen = state.pinched = state.fist = state.onCenter = false;
         return state;
       }
 
@@ -172,6 +176,12 @@ export function createHandRig(camera: THREE.Camera): HandRig {
       state.roll = Math.atan2(lm[17].y - lm[5].y, lm[17].x - lm[5].x);
       state.x = lm[9].x;
       state.y = lm[9].y;
+      // Over the dot: any joint of the ghost hand, seen through the game's own camera, lands near the middle of the screen.
+      const aspect = (camera as THREE.PerspectiveCamera).aspect || 1;
+      state.onCenter = pts.some(p => {
+        ndc.copy(p).applyMatrix4(camera.projectionMatrix);
+        return ndc.z < 1 && Math.hypot(ndc.x * aspect, ndc.y) < CENTER_R;
+      });
       return state;
     },
   };
