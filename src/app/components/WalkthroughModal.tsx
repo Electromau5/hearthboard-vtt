@@ -2344,6 +2344,7 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
       if (touchBusy()) return;
       e.preventDefault();
       if (needsEar) ensureListener();
+    const FIST_DEAD = 0.15; // of the view's width or height, round the middle
       const r = canvas.getBoundingClientRect();
       for (const t of Array.from(e.changedTouches)) {
         taps.set(t.identifier, { x: t.clientX, y: t.clientY, at: performance.now() });
@@ -3245,7 +3246,13 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
             if (steps) { tuneRadioRef.current?.(radioGrab.id, steps); radioGrab.roll += steps * TWIST_STEP; }
           }
         }
-        setHandKeys(hs.seen && hs.fist ? ['KeyW'] : []);
+        // A fist walks the way it sits in the view: left or right strafes, high walks, low backs; in the middle, forward.
+        const fx = hs.x - 0.5, fy = hs.y - 0.5;
+        const fl = fx < -FIST_DEAD, fr = fx > FIST_DEAD, fu = fy < -FIST_DEAD, fd = fy > FIST_DEAD;
+        setHandKeys(hs.seen && hs.fist ? [
+          ...(fd ? ['KeyS'] : fu || !(fl || fr) ? ['KeyW'] : []),
+          ...(fl ? ['KeyA'] : fr ? ['KeyD'] : []),
+        ] : []);
       }
       // The ground shakes as the summoning comes up: hardest near it.
       if (summon?.quake && summonShake > 0.002) {
