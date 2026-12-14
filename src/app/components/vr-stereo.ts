@@ -157,7 +157,8 @@ export function createVrRig(renderer: THREE.WebGLRenderer, mount: HTMLElement): 
       savedStyle = mount.getAttribute('style') ?? '';
       mount.style.cssText = `${savedStyle};position:fixed;inset:0;z-index:100000;background:#000;touch-action:none`;
       savedPixelRatio = renderer.getPixelRatio();
-      renderer.setPixelRatio(1);
+      // Each eye gets half the screen, so the buffer must be at least the screen's own pixels or it is soft.
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       try { wake = await (navigator as unknown as { wakeLock?: { request: (t: 'screen') => Promise<WakeLockLike> } }).wakeLock?.request('screen') ?? null; } catch { wake = null; }
       try { await mount.requestFullscreen?.(); } catch { /* iPhone has no Fullscreen API; the home-screen app hides the bars */ }
       active = true;
