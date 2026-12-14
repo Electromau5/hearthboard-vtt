@@ -2284,7 +2284,7 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
         if (!err) setVrOn(true);
         return err;
       },
-      exit: () => { vr.exit(); setVrOn(false); },
+      exit: () => { keys.delete('KeyW'); vr.exit(); setVrOn(false); },
     };
     const unbindVr = vr.bindTouch(canvas, {
       walk: on => { if (on) keys.add('KeyW'); else keys.delete('KeyW'); },
@@ -3142,6 +3142,7 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
       if (pad.turn) vr.turn(pad.turn * dt);
       const headPose = vr.pose();
       if (headPose) { yaw = headPose.yaw; pitch = headPose.pitch; }
+      if (pad.back && vr.active) { keys.delete('KeyW'); vr.exit(); setVrOn(false); }
       if (pad.press && focusRef.current && !readingRef.current && !browsingRef.current && !typingRef.current && !invOpenRef.current && !inspectingRef.current) openTarget(focusRef.current);
 
       if (model && !sleep && !readingRef.current && !browsingRef.current && !typingRef.current && !invOpenRef.current && !inspectingRef.current) {
@@ -4095,6 +4096,13 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
             )}
           </div>
 
+          {/* In VR, a plain way back to the regular view (two fingers or the pad's B button do the same). */}
+          {vrOn && (
+            <button
+              onClick={() => vrRef.current?.exit()}
+              style={{ position: 'fixed', left: '50%', top: 10, transform: 'translateX(-50%)', zIndex: 100001, padding: '6px 12px', background: 'rgba(0,0,0,0.6)', color: '#e8d9a8', border: '1px solid #8a7a45', borderRadius: 6, cursor: 'pointer', fontSize: 12 }}
+            >Exit VR</button>
+          )}
           {/* Cardboard VR (add ?vr=1): landscape, phone in the holder. */}
           {vrAsked && !godot && loaded && !vrOn && (
             <div style={{ position: 'fixed', left: 16, top: 16, zIndex: 99999, display: 'flex', gap: 8, alignItems: 'center' }}>
