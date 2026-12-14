@@ -2298,6 +2298,7 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
     const hands = createHandRig(camera);
     // A fist, anywhere in the view, walks forward; open the hand to stop.
     const handKeys = new Set<string>();
+    const FIST_DEAD = 0.15; // of the view's width or height, round the middle
     const setHandKeys = (want: string[]) => {
       for (const k of Array.from(handKeys)) if (!want.includes(k)) { handKeys.delete(k); keys.delete(k); }
       for (const k of want) if (!handKeys.has(k)) { handKeys.add(k); keys.add(k); }
@@ -2344,7 +2345,6 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
       if (touchBusy()) return;
       e.preventDefault();
       if (needsEar) ensureListener();
-    const FIST_DEAD = 0.15; // of the view's width or height, round the middle
       const r = canvas.getBoundingClientRect();
       for (const t of Array.from(e.changedTouches)) {
         taps.set(t.identifier, { x: t.clientX, y: t.clientY, at: performance.now() });
