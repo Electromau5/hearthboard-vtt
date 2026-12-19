@@ -10,7 +10,6 @@ const K1 = 0.34;            // Cardboard v2 distortion coefficients
 const K2 = 0.55;
 const FIT = 0.75;           // scales the eye image so the distorted edge just reaches the source edge
 const TAP_MS = 250;         // shorter than this is a tap (interact); longer is walking
-const DEAD = 0.35;          // gamepad stick dead zone
 
 interface MotionPermission { requestPermission?: () => Promise<'granted' | 'denied'> }
 interface WakeLockLike { release: () => Promise<void> }
@@ -73,8 +72,6 @@ export interface VrRig {
   exit: () => void;
   /** Where the head points, in the level's own yaw/pitch/roll; null when not in VR. */
   pose: () => { yaw: number; pitch: number; roll: number } | null;
-  /** Gamepad: -1/0/1 forward and strafe, a turn rate in rad/s, and the A button's press. */
-  pad: () => { f: number; s: number; turn: number; press: boolean; back: boolean };
   /** Turn the head's zero (the pad's right stick, since the phone cannot be turned by hand). */
   turn: (rad: number) => void;
   render: (scene: THREE.Scene, camera: THREE.PerspectiveCamera, focused: boolean) => void;
@@ -184,21 +181,6 @@ export function createVrRig(renderer: THREE.WebGLRenderer, mount: HTMLElement): 
       return { yaw: headEuler.y + yawOffset, pitch: headEuler.x, roll: headEuler.z };
     },
 
-    pad() {
-      const none = { f: 0, s: 0, turn: 0, press: false, back: false };
-      if (!active) return none;
-      const gp = navigator.getGamepads?.().find(Boolean);
-      if (!gp) return none;
-      const dig = (v: number) => (Math.abs(v) < DEAD ? 0 : Math.sign(v));
-      const a = !!gp.buttons[0]?.pressed;
-      const press = a && !padA;
-      padA = a;
-      const b = !!gp.buttons[1]?.pressed; // B backs out of VR
-      const back = b && !padB;
-      padB = b;
-      return { back, f: -dig(gp.axes[1] ?? 0), s: dig(gp.axes[0] ?? 0), turn: Math.abs(gp.axes[2] ?? 0) < DEAD ? 0 : -(gp.axes[2] ?? 0) * 1.8, press };
-    },
-
     turn(rad) { yawOffset += rad; },
 
     render(scene, camera, focused) {
@@ -279,7 +261,5 @@ export function createVrRig(renderer: THREE.WebGLRenderer, mount: HTMLElement): 
       quad.geometry.dispose();
     },
   };
-  let padA = false;
-  let padB = false;
   return rig;
 }

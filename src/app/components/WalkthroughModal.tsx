@@ -37,6 +37,7 @@ import { createHeldViewmodel, prepareHeldModel, SCOPE_IN } from './held-viewmode
 import { heldModelFor, type HeldModel } from '@/lib/held-items';
 import { createSkyDome } from './sky-dome';
 import { createVrRig } from './vr-stereo';
+import { createGamepadInput } from './gamepad';
 import { createHandRig } from './hand-tracker';
 import { createFlock } from './birds';
 import { createGunSounds, type GunSounds } from './gun-sounds';
@@ -2278,6 +2279,7 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
     };
     // Cardboard VR: gyro turns the head, a held touch walks, a tap examines, two fingers back out.
     const vr = createVrRig(renderer, el);
+    const gamepad = createGamepadInput();
     vrRef.current = {
       enter: async () => {
         const err = await vr.enter(yaw);
@@ -3137,8 +3139,8 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
       }
 
       // In VR the head sets where you look (the pad's right stick nudges the zero).
-      const pad = vr.pad();
-      if (pad.turn) vr.turn(pad.turn * dt);
+      const pad = gamepad.poll();
+      if (vr.active && pad.yaw) vr.turn(pad.yaw * dt);
       const headPose = vr.pose();
       if (headPose) { yaw = headPose.yaw; pitch = headPose.pitch; }
       if (pad.back && vr.active) { keys.delete('KeyW'); vr.exit(); setVrOn(false); }
@@ -3148,13 +3150,20 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
         // Arrow keys turn, so the level is walkable without pointer lock too.
         if (keys.has('ArrowLeft')) yaw += 1.8 * dt;
         if (keys.has('ArrowRight')) yaw -= 1.8 * dt;
+        // The pad's right stick looks (in VR the head does, and the stick nudges its zero above).
+        if (!vr.active) {
+          const look = camera.fov / 70 * dt;
+          yaw += pad.yaw * look;
+          pitch = Math.max(-1.35, Math.min(1.35, pitch + pad.pitch * look));
+        }
+        if (pad.jump) jumpAsked = true;
 
         let f = 0, s = 0;
         if (keys.has('KeyW') || keys.has('ArrowUp')) f += 1;
         if (keys.has('KeyS') || keys.has('ArrowDown')) f -= 1;
         if (keys.has('KeyD')) s += 1;
         if (keys.has('KeyA')) s -= 1;
-        f += pad.f; s += pad.s;
+        f = THREE.MathUtils.clamp(f + pad.f, -1, 1); s = THREE.MathUtils.clamp(s + pad.s, -1, 1);
         // At gunpoint: stand still while he speaks.
         if (heldByAmbush()) { f = 0; s = 0; jumpAsked = false; }
         // On a ladder: W climbs, S climbs down, and no falling. Only at its
@@ -3172,8 +3181,9 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
           const wading = sewer?.pools.some(w =>
             feet.x > w.min[0] && feet.x < w.max[0] && feet.z > w.min[1] && feet.z < w.max[1] && feet.y < w.surface - 0.05);
           const crouched = eye < EYE - 0.05;
-          const speed = (crouched ? WALK * CROUCH_PACE : keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN : WALK) * (wading ? WADE : 1) * dt;
-          const n = Math.hypot(f, s);
+          const speed = (crouched ? WALK * CROUCH_PACE : keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.run ? RUN : WALK) * (wading ? WADE : 1) * dt;
+          // A key press is a full step (diagonals normalised); a part-pushed stick is a shorter one.
+          const n = Math.max(1, Math.hypot(f, s));
           const sin = Math.sin(yaw), cos = Math.cos(yaw);
           const dx = (-sin * f + cos * s) / n * speed;
           const dz = (-cos * f - sin * s) / n * speed;
@@ -3199,7 +3209,7 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
           else if (g !== -Infinity && feet.y <= g) { feet.y = g; airborne = false; vy = 0; }
         } else if (g !== -Infinity) feet.y = g > feet.y ? g : Math.max(g, feet.y - 4 * dt);
         // Crouch while C is held; stand again only where there's headroom.
-        const wantDown = keys.has('KeyC');
+        const wantDown = keys.has('KeyC') || (pad.crouch && !vr.active);
         const roomToStand = () =>
           wallDist(tmpV.set(feet.x, feet.y + eye, feet.z), up, EYE - eye + 0.12) === Infinity
           && !hitsFurniture(feet.x, feet.z, feet.y, EYE + 0.1);
@@ -3879,7 +3889,7 @@ export function WalkthroughModal({ level, onClose, onShare, author, investigator
   const hint = !webgl ? '3D unavailable' : !loaded
     ? loadError ? level.errorText : `${level.loadingText} ${Math.round(progress * 100)}%`
     : locked
-      ? `WASD move · Shift run · Space jump · C crouch · Mouse look · ${fires ? 'E examine · click fire · right-click aim · R reload · V inspect' : `E / click examine${carriedPickup?.view.reload ? ' · R reload' : canCheck ? ' · R use a skill' : ''}`}${heldItem ? ' · U use item' : ''} · I inventory · F ${lampOut ? 'lamp switch' : 'torch'}${hasLamp ? " · Q Wood's lamp" : ''} · Tab markers · T skills & dice · Esc release`
+      ? `WASD / left stick move · Shift / R-trigger run · Space / Y jump · C / B crouch · Mouse / right stick look · ${fires ? 'E examine · click fire · right-click aim · R reload · V inspect' : `E / click examine${carriedPickup?.view.reload ? ' · R reload' : canCheck ? ' · R use a skill' : ''}`}${heldItem ? ' · U use item' : ''} · I inventory · F ${lampOut ? 'lamp switch' : 'torch'}${hasLamp ? " · Q Wood's lamp" : ''} · Tab markers · T skills & dice · Esc release`
       : coarse
         ? 'Left thumb walks · drag anywhere else to look · tap to examine'
         : 'Click the view to look around · arrow keys also move and turn';
